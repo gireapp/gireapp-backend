@@ -1,9 +1,8 @@
-// ─────────────────────────────────────────────────
-// GIREAPP — Prisma Client Singleton
-// Prevents multiple instances in development
-// ─────────────────────────────────────────────────
-
 import { PrismaClient } from '@prisma/client';
+import { withNeonConnectionTimeouts } from './database-url';
+
+const rawDatabaseUrl = process.env.DATABASE_URL;
+const datasourceUrl = rawDatabaseUrl ? withNeonConnectionTimeouts(rawDatabaseUrl) : undefined;
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
@@ -12,6 +11,7 @@ const globalForPrisma = globalThis as unknown as {
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
+    ...(datasourceUrl ? { datasourceUrl } : {}),
     // 'query' is intentionally excluded — it logs raw SQL with bound
     // parameter values (emails, tokens, etc.) in plaintext.
     log: ['error', 'warn'],

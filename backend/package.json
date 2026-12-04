@@ -15,7 +15,7 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio",
-    "test": "vitest run",
+    "test": "vitest run src",
     "postinstall": "prisma generate",
     "db:purge-test-users": "tsx scripts/purge-test-users.ts",
     "email:test": "tsx scripts/send-test-email.ts",
