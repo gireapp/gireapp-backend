@@ -1,28 +1,8 @@
 import { PrismaClient } from '@prisma/client';
+import { withNeonConnectionTimeouts } from './database-url';
 
-function getDatabaseUrl(): string | undefined {
-  const raw = process.env.DATABASE_URL;
-  if (!raw) return undefined;
-  try {
-    const url = new URL(raw);
-    if (url.hostname.includes('neon.tech')) {
-      if (!url.searchParams.has('connect_timeout')) {
-        url.searchParams.set('connect_timeout', '20');
-      }
-      if (!url.searchParams.has('pool_timeout')) {
-        url.searchParams.set('pool_timeout', '20');
-      }
-      if (url.hostname.includes('-pooler') && !url.searchParams.has('pgbouncer')) {
-        url.searchParams.set('pgbouncer', 'true');
-      }
-    }
-    return url.toString();
-  } catch {
-    return raw;
-  }
-}
-
-const datasourceUrl = getDatabaseUrl();
+const rawDatabaseUrl = process.env.DATABASE_URL;
+const datasourceUrl = rawDatabaseUrl ? withNeonConnectionTimeouts(rawDatabaseUrl) : undefined;
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
@@ -32,6 +12,8 @@ export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
     ...(datasourceUrl ? { datasourceUrl } : {}),
+    // 'query' is intentionally excluded — it logs raw SQL with bound
+    // parameter values (emails, tokens, etc.) in plaintext.
     log: ['error', 'warn'],
   });
 
