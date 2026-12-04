@@ -4,20 +4,32 @@
     {
       "package": "deepmerge-ts",
       "advisory": "DeepmergeTS stack exhaustion when merging recursive object graphs",
-      "expires": "2026-10-31",
-      "reason": "Reached only via prisma -> @prisma/config, the migration CLI, which runs at build time and merges our own prisma.config file. No request path touches it, so there is no attacker-supplied input to exhaust the stack with. The patched deepmerge-ts 8.x arrives only with Prisma 7, a major upgrade we are not doing days before launch; an npm `overrides` pin is silently ignored at a workspace root (npm 11.6). Scheduled with the Prisma 7 upgrade after launch."
+      "expires": "2027-01-31",
+      "reason": "Reached only via prisma -> @prisma/config, the migration CLI, which runs at build time and merges our own prisma.config file. No request path touches it, so there is no attacker-supplied input to exhaust the stack with. The patched deepmerge-ts 8.x arrives only with Prisma 7: 6.19.3, the last 6.x, still pins 7.1.5 (re-checked 2026-12-04). An npm `overrides` pin is silently ignored at a workspace root (npm 11.6). Scheduled with the Prisma 7 upgrade."
+    },
+    {
+      "package": "effect",
+      "advisory": "Effect: ReDoS in Schema.TemplateLiteral compiled regex",
+      "expires": "2027-01-31",
+      "reason": "Same carrier as deepmerge-ts: @prisma/config 6.19.3 pins effect 3.21.0 and the fix is 3.22.1. It runs only inside the build-time migration CLI, on our own config, so no request supplies the input the regex would choke on. Same fix and date: the Prisma 7 upgrade."
     },
     {
       "package": "@prisma/config",
-      "advisory": "Depends on vulnerable deepmerge-ts",
-      "expires": "2026-10-31",
-      "reason": "Transitive carrier of the deepmerge-ts advisory above; same reasoning, same fix, same date."
+      "advisory": "Depends on vulnerable deepmerge-ts and effect",
+      "expires": "2027-01-31",
+      "reason": "Transitive carrier of the deepmerge-ts and effect advisories above; same reasoning, same fix, same date."
     },
     {
       "package": "prisma",
       "advisory": "Depends on vulnerable @prisma/config",
-      "expires": "2026-10-31",
-      "reason": "Transitive carrier of the deepmerge-ts advisory above. devDependency: the CLI, not the runtime client. @prisma/client is unaffected."
+      "expires": "2027-01-31",
+      "reason": "Transitive carrier of the deepmerge-ts and effect advisories above. devDependency: the CLI, not the runtime client. @prisma/client is unaffected."
+    },
+    {
+      "package": "zod",
+      "advisory": "Zod can exhaust memory while validating oversized constrained collections",
+      "expires": "2027-01-31",
+      "reason": "Fixed only in zod 4 (4.6.6); 3.25.76 is the last 3.x. This one IS on a request path, so the exposure is bounded rather than absent: the only array schemas in request bodies are the course and quiz builders, behind requireAuth + requireStaff, and express.json caps every body at 1 MB. Only a staff account could send the oversized array; learners and anonymous visitors cannot. The fix is the zod 4 migration across both shared copies, the backend and the frontend, scheduled after launch."
     }
   ]
 }
