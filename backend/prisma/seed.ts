@@ -3,10 +3,10 @@
  * Seeds 3 foundational courses (one per segment) per MVP scope M1
  */
 
-import { PrismaClient, AcademicLevel, ContentType } from '@prisma/client';
+import { AcademicLevel, ContentType } from '@prisma/client';
 import { hash } from 'bcryptjs';
-
-const prisma = new PrismaClient();
+// The app's client, so seeding a suspended Neon compute waits for it to wake.
+import { prisma } from '../src/services/prisma';
 
 async function main() {
   console.log('🌱 Starting database seed...');
