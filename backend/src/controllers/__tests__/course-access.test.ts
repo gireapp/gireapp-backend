@@ -105,7 +105,7 @@ describe('listCourses', () => {
     expect(whereOf(prismaMock.course.findMany)).toEqual({
       published: true,
       deletedAt: null,
-      AND: [{ OR: [{}, { enrolments: { some: { userId: 'admin-1' } } }] }],
+      AND: [{}],
       academicLevel: 'TERTIARY',
       department: 'Law',
     });
