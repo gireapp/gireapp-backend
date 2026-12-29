@@ -33,6 +33,10 @@ export function coursesInScopeFor(viewer: CourseViewer): Prisma.CourseWhereInput
  * must not lock them out of courses they have started.
  */
 export function coursesOpenTo(viewer: CourseViewer): Prisma.CourseWhereInput {
+  // Prisma drops an empty filter inside OR, so `OR: [{}, enrolled]` would leave
+  // an admin with only the courses they had enrolled in.
+  if (viewer.role === 'ADMIN') return coursesInScopeFor(viewer);
+
   return {
     OR: [coursesInScopeFor(viewer), { enrolments: { some: { userId: viewer.userId } } }],
   };

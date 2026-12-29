@@ -44,6 +44,12 @@ describe('coursesOpenTo', () => {
       ],
     });
   });
+
+  it('opens every course to an admin, with no OR for Prisma to narrow', () => {
+    // Prisma drops an empty filter inside OR, so `OR: [{}, enrolled]` would
+    // match only the courses the admin had enrolled in.
+    expect(coursesOpenTo(ADMIN)).toEqual({});
+  });
 });
 
 describe('coursesWithLessonsReadableBy', () => {
