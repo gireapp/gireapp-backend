@@ -222,6 +222,8 @@ Saves the user's onboarding selection and **re-issues the JWT** with updated cla
 ```
 `department` must belong to the chosen `academicLevel` (`SECONDARY`: Science/Business/Arts, `TERTIARY`: Undergraduate/Postgraduate, `PROFESSIONAL`: Data Analytics/Project Management/Digital Marketing/Software Engineering). `moodTheme` is one of `calm`, `focused`, `energized`, `relaxed` (defaults to `calm`).
 
+Once an account has both a track and a department, they can no longer be changed here: send the current values back to update `moodTheme` alone. Any other value returns `403`.
+
 **Success Response:** `200 OK`
 *(The refreshed JWT is also set in the `token` cookie)*
 ```json
@@ -243,6 +245,7 @@ Saves the user's onboarding selection and **re-issues the JWT** with updated cla
 ```
 
 **Error Responses:**
+* `403 Forbidden`: The track or department is already set and differs from the request; only support can change it.
 * `401 Unauthorized`: Missing or invalid token.
 * `422 Unprocessable Entity`: Validation failed (e.g., department doesn't match the academic level).
 

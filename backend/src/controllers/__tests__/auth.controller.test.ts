@@ -27,6 +27,7 @@ import {
   updateAvatar,
   updateName,
   resetPassword,
+  onboarding,
 } from '../auth.controller';
 
 const USER_ID = 'user-1';
@@ -496,6 +497,86 @@ describe('resetPassword', () => {
     await resetPassword(buildReq(VALID, false), res);
 
     expect(res.statusCode).toBe(422);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('onboarding', () => {
+  const CHOICE = { academicLevel: 'SECONDARY', department: 'Science', moodTheme: 'calm' };
+
+  function savedUser(overrides: Record<string, unknown> = {}) {
+    return {
+      id: USER_ID,
+      email: 'old@example.com',
+      name: 'Ada',
+      role: 'STUDENT',
+      dateOfBirth: new Date('1990-01-01'),
+      ...CHOICE,
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    prismaMock.user.update.mockResolvedValue(savedUser());
+  });
+
+  it('lets a new learner choose their track and department', async () => {
+    prismaMock.user.findFirst.mockResolvedValue({ academicLevel: null, department: null });
+    const res = buildRes();
+
+    await onboarding(buildReq(CHOICE), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(prismaMock.user.update.mock.calls[0][0].data).toEqual(CHOICE);
+  });
+
+  it('lets a learner finish onboarding when only the track was saved', async () => {
+    prismaMock.user.findFirst.mockResolvedValue({ academicLevel: 'TERTIARY', department: null });
+    const res = buildRes();
+
+    await onboarding(buildReq(CHOICE), res);
+
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('still saves a new mood when the track and department are unchanged', async () => {
+    prismaMock.user.findFirst.mockResolvedValue({
+      academicLevel: 'SECONDARY',
+      department: 'Science',
+    });
+    const res = buildRes();
+
+    await onboarding(buildReq({ ...CHOICE, moodTheme: 'relaxed' }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(prismaMock.user.update.mock.calls[0][0].data.moodTheme).toBe('relaxed');
+  });
+
+  it.each([
+    ['track', { academicLevel: 'TERTIARY', department: 'Undergraduate' }],
+    ['department', { department: 'Business' }],
+  ])('refuses to change the %s once both are set', async (_field, change) => {
+    prismaMock.user.findFirst.mockResolvedValue({
+      academicLevel: 'SECONDARY',
+      department: 'Science',
+    });
+    const res = buildRes();
+
+    await onboarding(buildReq({ ...CHOICE, ...change }), res);
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({ error: expect.stringMatching(/contact support/i) });
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(res.cookies).toHaveLength(0);
+  });
+
+  it('refuses an account that no longer exists', async () => {
+    prismaMock.user.findFirst.mockResolvedValue(null);
+    const res = buildRes();
+
+    await onboarding(buildReq(CHOICE), res);
+
+    expect(res.statusCode).toBe(401);
     expect(prismaMock.user.update).not.toHaveBeenCalled();
   });
 });
