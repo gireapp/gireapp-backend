@@ -139,3 +139,56 @@ describe('sendVerificationEmail', () => {
     expect(html).toContain('&lt;script&gt;');
   });
 });
+
+describe('sendSupportRequestEmail', () => {
+  beforeEach(() => {
+    sendMock.mockReset();
+    sendMock.mockResolvedValue({ data: { id: 'msg_1' }, error: null });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function sendFrom(name: string) {
+    vi.stubEnv('RESEND_API_KEY', VALID_KEY);
+    vi.resetModules();
+    const { sendSupportRequestEmail } = await import('../email');
+    await sendSupportRequestEmail(name, 'ada@example.com', 'Wrong track', 'Please help', 'high');
+    return sendMock.mock.calls[0][0];
+  }
+
+  it('shows the learner as the sender and sends replies to them', async () => {
+    vi.stubEnv('EMAIL_FROM', 'GIREAPP <hello@gireapp.test>');
+
+    const sent = await sendFrom('Ada Obi');
+
+    expect(sent.from).toBe('"Ada Obi (via GIREAPP)" <hello@gireapp.test>');
+    expect(sent.replyTo).toBe('ada@example.com');
+  });
+
+  it('accepts a sender configured as a bare address', async () => {
+    vi.stubEnv('EMAIL_FROM', 'hello@gireapp.test');
+
+    expect((await sendFrom('Ada')).from).toBe('"Ada (via GIREAPP)" <hello@gireapp.test>');
+  });
+
+  it('strips characters from the name that could forge the sender', async () => {
+    vi.stubEnv('EMAIL_FROM', 'GIREAPP <hello@gireapp.test>');
+
+    const { from } = await sendFrom('Ada" <boss@evil.test>\r\nBcc: x@evil.test');
+
+    expect(from).toBe('"Ada boss@evil.test Bcc: x@evil.test (via GIREAPP)" <hello@gireapp.test>');
+  });
+
+  it('leaves other emails coming from GIREAPP with no reply address', async () => {
+    vi.stubEnv('EMAIL_FROM', 'GIREAPP <hello@gireapp.test>');
+    const { sendVerificationEmail } = await loadService(VALID_KEY);
+
+    await sendVerificationEmail('a@b.com', 'Ada', 'tok');
+
+    const sent = sendMock.mock.calls[0][0];
+    expect(sent.from).toBe('GIREAPP <hello@gireapp.test>');
+    expect(sent.replyTo).toBeUndefined();
+  });
+});
