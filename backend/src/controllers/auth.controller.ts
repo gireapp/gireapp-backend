@@ -1123,6 +1123,13 @@ export const updateName = async (req: Request, res: Response): Promise<void> => 
   }
 };
 
+/**
+ * First-time onboarding, and later changes to the study mood.
+ *
+ * Track and department decide which courses a learner can open, so once both are
+ * set they are fixed here: a learner who picked the wrong one has to go through
+ * support. The stored row decides, not the token, which can be out of date.
+ */
 export const onboarding = async (req: Request, res: Response): Promise<void> => {
   try {
     const payload = (req as AuthenticatedRequest).user;
@@ -1140,6 +1147,26 @@ export const onboarding = async (req: Request, res: Response): Promise<void> => 
     }
 
     const { academicLevel, department, moodTheme } = result.data;
+
+    const current = await prisma.user.findFirst({
+      where: { id: payload.userId, deletedAt: null },
+      select: { academicLevel: true, department: true },
+    });
+    if (!current) {
+      res.status(401).json({ error: 'Unauthorized: account not found.' });
+      return;
+    }
+
+    const isTrackSet = Boolean(current.academicLevel && current.department);
+    const isTrackChanging =
+      current.academicLevel !== academicLevel || current.department !== department;
+    if (isTrackSet && isTrackChanging) {
+      res.status(403).json({
+        error:
+          'Your learning track and department can only be changed by our support team. Please contact support.',
+      });
+      return;
+    }
 
     const user = await prisma.user.update({
       where: { id: payload.userId, deletedAt: null },
