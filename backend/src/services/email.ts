@@ -57,12 +57,32 @@ function escapeHtml(input: string): string {
     .replace(/'/g, '&#x27;');
 }
 
+/**
+ * The verified sender address, shown under a learner's name.
+ *
+ * Mail cannot be sent from the learner's own address: we do not own its domain,
+ * so providers would reject it as forged. The name is user-controlled, so
+ * anything that could end the quoted name or start a new header is removed.
+ */
+function fromOnBehalfOf(name: string): string {
+  const address = /<([^>]+)>/.exec(FROM)?.[1] ?? FROM;
+  const safeName = name
+    .replace(/[\p{Cc}\p{Cf}"\\<>]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `"${safeName || 'Learner'} (via GIREAPP)" <${address}>`;
+}
+
 // ── Email Templates ──
 
 interface SendEmailOptions {
   to: string;
   subject: string;
   html: string;
+  /** Defaults to the GIREAPP sender. */
+  from?: string;
+  /** Where the recipient's Reply button goes, when not the sender. */
+  replyTo?: string;
 }
 
 /** Raised when a message could not be handed to Resend. Callers log it; none recover. */
@@ -106,12 +126,18 @@ const MAX_RETRIES = 3;
  * a rejected send logged nothing at the call site and the backend looked healthy
  * while no mail was arriving.
  */
-async function sendEmail({ to, subject, html }: SendEmailOptions): Promise<void> {
+async function sendEmail({
+  to,
+  subject,
+  html,
+  from = FROM,
+  replyTo,
+}: SendEmailOptions): Promise<void> {
   const resend = getResend();
 
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
-      const result = await resend.emails.send({ from: FROM, to, subject, html });
+      const result = await resend.emails.send({ from, to, subject, html, replyTo });
 
       if (!result.error) return;
 
@@ -374,7 +400,8 @@ export async function sendEmailChangeNotice(
  * A support request from inside the account.
  *
  * The sender is taken from the account, never from the request body, so a
- * request cannot be made to look as though it came from someone else.
+ * request cannot be made to look as though it came from someone else. The
+ * learner's name shows as the sender and Reply goes to their address.
  */
 export async function sendSupportRequestEmail(
   fromName: string,
@@ -387,6 +414,8 @@ export async function sendSupportRequestEmail(
 
   return sendEmail({
     to: supportEmail,
+    from: fromOnBehalfOf(fromName),
+    replyTo: fromEmail,
     subject: `[Support · ${urgency}] ${subject}`,
     html: `
       <div style="font-family: 'Segoe UI', Tahoma, sans-serif; max-width: 600px; margin: 0 auto; padding: 40px 20px;">
