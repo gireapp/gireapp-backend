@@ -70,20 +70,37 @@ export function questionsChanged(
   return JSON.stringify(normaliseQuestions(stored)) !== JSON.stringify(normaliseQuestions(incoming));
 }
 
-function questionCreates(questions: SaveQuizInput['questions']) {
-  return questions.map((question, questionIndex) => ({
-    text: question.text,
-    explanation: question.explanation ?? null,
-    points: question.points,
-    order: questionIndex,
-    choices: {
-      create: question.choices.map((choice, choiceIndex) => ({
+/**
+ * Written in two batches rather than as nested creates, which send separate
+ * queries for every question. At 100 questions that overran Prisma's
+ * five-second transaction limit and the save failed.
+ */
+async function writeQuestions(
+  tx: Prisma.TransactionClient,
+  quizId: string,
+  questions: SaveQuizInput['questions']
+): Promise<void> {
+  const written = await tx.question.createManyAndReturn({
+    data: questions.map((question, order) => ({
+      quizId,
+      text: question.text,
+      explanation: question.explanation ?? null,
+      points: question.points,
+      order,
+    })),
+    select: { id: true, order: true },
+  });
+
+  await tx.answerChoice.createMany({
+    data: written.flatMap(({ id: questionId, order: questionOrder }) =>
+      (questions[questionOrder]?.choices ?? []).map((choice, order) => ({
+        questionId,
         text: choice.text,
         isCorrect: choice.isCorrect,
-        order: choiceIndex,
-      })),
-    },
-  }));
+        order,
+      }))
+    ),
+  });
 }
 
 function quizFields(input: SaveQuizInput) {
@@ -216,9 +233,13 @@ export const createQuiz = async (req: Request, res: Response): Promise<void> => 
       return;
     }
 
-    const quiz = await prisma.quiz.create({
-      data: { ...quizFields(input), questions: { create: questionCreates(input.questions) } },
-      include: { questions: QUESTIONS_WITH_CHOICES, _count: { select: { attempts: true } } },
+    const quiz = await prisma.$transaction(async (tx) => {
+      const { id } = await tx.quiz.create({ data: quizFields(input), select: { id: true } });
+      await writeQuestions(tx, id, input.questions);
+      return tx.quiz.findUniqueOrThrow({
+        where: { id },
+        include: { questions: QUESTIONS_WITH_CHOICES, _count: { select: { attempts: true } } },
+      });
     });
 
     logger.info('Quiz created', { quizId: quiz.id, published: quiz.published, userId: user.userId });
@@ -262,14 +283,12 @@ export const updateQuiz = async (req: Request, res: Response): Promise<void> => 
     const quiz = await prisma.$transaction(async (tx) => {
       if (rewriteQuestions) {
         await tx.question.deleteMany({ where: { quizId } });
+        await writeQuestions(tx, quizId, input.questions);
       }
 
       return tx.quiz.update({
         where: { id: quizId },
-        data: {
-          ...quizFields(input),
-          ...(rewriteQuestions ? { questions: { create: questionCreates(input.questions) } } : {}),
-        },
+        data: quizFields(input),
         include: { questions: QUESTIONS_WITH_CHOICES, _count: { select: { attempts: true } } },
       });
     });
