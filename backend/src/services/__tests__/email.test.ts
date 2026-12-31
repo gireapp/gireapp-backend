@@ -140,6 +140,38 @@ describe('sendVerificationEmail', () => {
   });
 });
 
+describe('sendGuardianConsentEmail', () => {
+  const originalKey = process.env.RESEND_API_KEY;
+
+  beforeEach(() => {
+    sendMock.mockReset();
+    sendMock.mockResolvedValue({ data: { id: 'msg_1' }, error: null });
+  });
+
+  afterEach(() => {
+    if (originalKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = originalKey;
+  });
+
+  it('shows the name as typed in the subject, which is plain text, not HTML', async () => {
+    const { sendGuardianConsentEmail } = await loadService(VALID_KEY);
+
+    await sendGuardianConsentEmail('parent@example.com', "Tobi O'Neil", 'tok');
+
+    expect(sendMock.mock.calls[0]?.[0].subject).toBe("Confirm Tobi O'Neil's GIREAPP account");
+  });
+
+  it('still escapes the name in the HTML body', async () => {
+    const { sendGuardianConsentEmail } = await loadService(VALID_KEY);
+
+    await sendGuardianConsentEmail('parent@example.com', '<b>Tobi</b>', 'tok');
+
+    const { html } = sendMock.mock.calls[0]?.[0] ?? {};
+    expect(html).toContain('&lt;b&gt;Tobi&lt;/b&gt;');
+    expect(html).not.toContain('<b>Tobi</b>');
+  });
+});
+
 describe('sendSupportRequestEmail', () => {
   beforeEach(() => {
     sendMock.mockReset();
