@@ -6,7 +6,8 @@ import type { Server } from 'http';
 import { CLIENT_IP_HEADERS } from '@gireapp/shared';
 
 const SECRET = 'test-client-ip-secret';
-const AUTH_ATTEMPTS = 10;
+const FAILED_CREDENTIALS = 30;
+const CLASS_SIZE = 40;
 
 /**
  * Every request in these tests arrives from the same socket, as all learner
@@ -21,7 +22,8 @@ describe('rate limiting behind the frontend server', () => {
   beforeAll(async () => {
     vi.resetModules();
     vi.stubEnv('CLIENT_IP_SECRET', SECRET);
-    const { globalLimiter, authLimiter, clientIpOf } = await import('../rateLimit.middleware');
+    const { globalLimiter, credentialLimiter, accountEmailLimiter, supportLimiter, clientIpOf } =
+      await import('../rateLimit.middleware');
     const { JWT_SECRET, JWT_ISSUER, JWT_AUDIENCE } = await import('../../config/env');
     signSession = (userId) =>
       jwt.sign({ userId }, JWT_SECRET, { issuer: JWT_ISSUER, audience: JWT_AUDIENCE });
@@ -29,10 +31,16 @@ describe('rate limiting behind the frontend server', () => {
     const ok: RequestHandler = (_req, res) => {
       res.json({ ok: true });
     };
+    const refuse: RequestHandler = (_req, res) => {
+      res.status(401).json({ error: 'wrong password' });
+    };
     const app = express();
     app.use(cookieParser());
     app.get('/global', globalLimiter, ok);
-    app.post('/auth', authLimiter, ok);
+    app.post('/login-ok', credentialLimiter, ok);
+    app.post('/login-fail', credentialLimiter, refuse);
+    app.post('/register', accountEmailLimiter, ok);
+    app.post('/support', supportLimiter, ok);
     app.get('/ip', (req, res) => {
       res.json({ ip: clientIpOf(req, SECRET) });
     });
@@ -58,28 +66,48 @@ describe('rate limiting behind the frontend server', () => {
     [CLIENT_IP_HEADERS.SECRET]: secret,
   });
 
-  const exhaustAuthBudget = async (headers: Record<string, string>): Promise<void> => {
-    for (let attempt = 0; attempt < AUTH_ATTEMPTS; attempt += 1) {
-      const response = await fetch(`${url}/auth`, { method: 'POST', headers });
-      expect(response.status).toBe(200);
-    }
+  const post = async (path: string, headers: Record<string, string>): Promise<number> =>
+    (await fetch(`${url}${path}`, { method: 'POST', headers })).status;
+
+  const postTimes = async (
+    count: number,
+    path: string,
+    headers: Record<string, string>
+  ): Promise<number[]> => {
+    const statuses: number[] = [];
+    for (let sent = 0; sent < count; sent += 1) statuses.push(await post(path, headers));
+    return statuses;
   };
 
-  const authStatus = async (headers: Record<string, string>): Promise<number> =>
-    (await fetch(`${url}/auth`, { method: 'POST', headers })).status;
+  it('stops repeated failed sign-ins from one IP without affecting another', async () => {
+    await postTimes(FAILED_CREDENTIALS, '/login-fail', forwardedFor('203.0.113.1'));
 
-  it('gives each forwarded learner IP its own auth budget', async () => {
-    await exhaustAuthBudget(forwardedFor('203.0.113.1'));
+    expect(await post('/login-fail', forwardedFor('203.0.113.1'))).toBe(429);
+    expect(await post('/login-fail', forwardedFor('203.0.113.2'))).toBe(401);
+  });
 
-    expect(await authStatus(forwardedFor('203.0.113.1'))).toBe(429);
-    expect(await authStatus(forwardedFor('203.0.113.2'))).toBe(200);
+  it.each(['/login-ok', '/register'])('lets a whole class behind one IP use %s', async (path) => {
+    const statuses = await postTimes(CLASS_SIZE, path, forwardedFor('203.0.113.10'));
+
+    expect(new Set(statuses)).toEqual(new Set([200]));
+  });
+
+  it('limits support messages per learner, not per network', async () => {
+    const from = (userId: string) => ({
+      ...forwardedFor('203.0.113.20'),
+      Cookie: `token=${signSession(userId)}`,
+    });
+    const statuses = await postTimes(11, '/support', from('chatty'));
+
+    expect(statuses.at(-1)).toBe(429);
+    expect(await post('/support', from('classmate'))).toBe(200);
   });
 
   it('ignores a forwarded IP sent with the wrong secret', async () => {
-    await exhaustAuthBudget(forwardedFor('198.51.100.1', 'guessed'));
+    await postTimes(FAILED_CREDENTIALS, '/login-fail', forwardedFor('198.51.100.1', 'guessed'));
 
     // Both fell back to the socket address, so they share one bucket.
-    expect(await authStatus(forwardedFor('198.51.100.2', 'guessed'))).toBe(429);
+    expect(await post('/login-fail', forwardedFor('198.51.100.2', 'guessed'))).toBe(429);
   });
 
   it('ignores a forwarded value that is not an IP address', async () => {
