@@ -85,6 +85,18 @@ describe('changePassword', () => {
     expect(prismaMock.user.update).not.toHaveBeenCalled();
   });
 
+  it('still accepts a password whose hash was made from its escaped form', async () => {
+    prismaMock.user.findFirst.mockResolvedValue({
+      id: USER_ID,
+      passwordHash: await hash('Tobi&#x27;s Passw0rd', 4),
+    });
+    const res = buildRes();
+
+    await changePassword(buildReq({ ...VALID, currentPassword: "Tobi's Passw0rd" }), res);
+
+    expect(res.statusCode).toBe(200);
+  });
+
   it('retires every existing session by stamping passwordChangedAt', async () => {
     prismaMock.user.findFirst.mockResolvedValue({
       id: USER_ID,
@@ -422,6 +434,14 @@ describe('updateName', () => {
     expect(prismaMock.user.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { name: 'Afolabi Hassan' } })
     );
+  });
+
+  it('stores an apostrophe as typed', async () => {
+    const res = buildRes();
+
+    await updateName(buildReq({ name: "Tobi O'Neil" }), res);
+
+    expect(prismaMock.user.updateMany.mock.calls[0]?.[0].data).toEqual({ name: "Tobi O'Neil" });
   });
 
   it('refuses a name that is only padding', async () => {

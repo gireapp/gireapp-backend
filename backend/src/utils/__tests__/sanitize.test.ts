@@ -228,9 +228,12 @@ describe('sanitizeString', () => {
     expect(sanitizeString('<script>alert(1)</script>hello')).toBe('hello');
   });
 
-  it('escapes angle brackets and quotes that remain', () => {
-    expect(sanitizeString('5 > 3')).toBe('5 &gt; 3');
-  });
+  it.each(["Tobi O'Neil", "N'Golo", '5 > 3', 'The "Ohm" question', 'Tom & Jerry'])(
+    'stores %s exactly as typed',
+    (text) => {
+      expect(sanitizeString(text)).toBe(text);
+    }
+  );
 
   it('leaves an ordinary name untouched apart from trimming', () => {
     expect(sanitizeString('  Jide Adewale  ')).toBe('Jide Adewale');
@@ -248,6 +251,17 @@ describe('sanitizeObject', () => {
     expect(result.nested.note).toContain('ok');
     expect(result.nested.note).not.toContain('<iframe');
   });
+
+  // Accounts already hold hashes of the escaped form, so changing it would lock
+  // out everyone whose password contains one of these characters.
+  it.each(['password', 'confirmPassword', 'currentPassword', 'newPassword'])(
+    'keeps the form of %s that existing password hashes were made from',
+    (field) => {
+      expect(sanitizeObject({ [field]: ` Pa'ss"<1> ` })).toEqual({
+        [field]: 'Pa&#x27;ss&quot;&lt;1&gt;',
+      });
+    }
+  );
 
   it('leaves non-string values alone', () => {
     const result = sanitizeObject({ points: 50, active: true, missing: null });

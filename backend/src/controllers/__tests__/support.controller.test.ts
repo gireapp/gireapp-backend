@@ -64,6 +64,12 @@ describe('contactSupport', () => {
     );
   });
 
+  it('passes an apostrophe in the subject on as typed', async () => {
+    await contactSupport(buildReq({ ...VALID, subject: "I can't open my quiz" }), buildRes());
+
+    expect(emailMock.sendSupportRequestEmail.mock.calls[0]?.[2]).toBe("I can't open my quiz");
+  });
+
   it('ignores a sender supplied in the body — it cannot be spoofed', async () => {
     const res = buildRes();
 
