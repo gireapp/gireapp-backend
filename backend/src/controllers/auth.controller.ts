@@ -56,7 +56,7 @@ export const TRACK_TO_ACADEMIC_LEVEL: Record<string, AcademicLevel> = {
 
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 const VERIFICATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-/** Per-account gap between verification sends — authLimiter is per-IP, so it
+/** Per-account gap between verification sends — accountEmailLimiter is per-IP, so it
  *  alone can't stop a distributed attempt to flood one person's inbox. */
 const RESEND_VERIFICATION_COOLDOWN_MS = 60 * 1000; // 1 minute
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
@@ -505,20 +505,16 @@ export const confirmGuardianConsent = async (req: Request, res: Response): Promi
     }
 
     const user = await prisma.user.findFirst({
-      where: {
-        guardianConsentToken: hashToken(token),
-        guardianConsentExpiry: { gt: new Date() },
-        deletedAt: null,
+      where: { guardianConsentToken: hashToken(token), deletedAt: null },
+      select: {
+        id: true,
+        name: true,
+        guardianConsentStatus: true,
+        guardianConsentExpiry: true,
       },
-      select: { id: true, name: true, guardianConsentStatus: true },
     });
 
-    if (!user) {
-      res.status(400).json({ error: 'This consent link is invalid or has expired.' });
-      return;
-    }
-
-    if (user.guardianConsentStatus === 'confirmed') {
+    if (user?.guardianConsentStatus === 'confirmed') {
       res.status(200).json({
         success: true,
         data: { message: 'Consent already confirmed. Nothing further is needed.', name: user.name },
@@ -526,15 +522,18 @@ export const confirmGuardianConsent = async (req: Request, res: Response): Promi
       return;
     }
 
+    const isLinkLive =
+      user?.guardianConsentExpiry != null && user.guardianConsentExpiry > new Date();
+    if (!user || !isLinkLive) {
+      res.status(400).json({ error: 'This consent link is invalid or has expired.' });
+      return;
+    }
+
+    // The token is kept, so a guardian who opens the link again is told consent
+    // is already confirmed. Replaying it can do nothing more than that.
     await prisma.user.update({
       where: { id: user.id },
-      data: {
-        guardianConsentStatus: 'confirmed',
-        guardianConsentAt: new Date(),
-        // Burn the token so the link cannot be replayed.
-        guardianConsentToken: null,
-        guardianConsentExpiry: null,
-      },
+      data: { guardianConsentStatus: 'confirmed', guardianConsentAt: new Date() },
     });
 
     logger.info('Guardian consent confirmed', { userId: user.id });

@@ -1,13 +1,13 @@
 // ─────────────────────────────────────────────────
 // GIREAPP — Input Sanitisation Utility (BE-SEC-005)
-// Escapes XSS tags; flags (but does not rewrite) SQL-looking input
+// Strips script payloads; flags (but does not rewrite) SQL-looking input
 // ─────────────────────────────────────────────────
 
 /**
  * SQL injection patterns used for threat *detection* only (see `detectThreats`).
  * Not used to rewrite input — Prisma parameterises all queries, so there is
  * no injection risk to mitigate here, and stripping these tokens from
- * sanitizeString/sanitizeRichText corrupts legitimate content (e.g. a name
+ * sanitizeString corrupts legitimate content (e.g. a name
  * or message that happens to contain "select" or "delete").
  */
 const SQL_INJECTION_PATTERNS = [
@@ -29,8 +29,11 @@ const SQL_INJECTION_PATTERNS = [
   /\b(?:EXEC|EXECUTE)\s*\(/gi,
   /\bDECLARE\s+@/gi,
   /\bCAST\s*\(/gi,
-  /(--|;|\/\*|\*\/|xp_|sp_)/gi,
-  /(\b(OR|AND)\b\s+\d+\s*=\s*\d+)/gi,     // OR 1=1, AND 1=1
+  /\b(?:xp|sp)_\w+/gi,
+  // Bare `;`, `--` and `/*` are not listed, and a tautology needs the quote an
+  // injection uses to break out of a string: learners write "x = 5; and 5 = 10"
+  // to support, and were refused.
+  /['"`]\s*(?:OR|AND)\s+\d+\s*=\s*\d+/gi,
   // Word-bounded so it matches a standalone hex literal (`SELECT 0x414243`) and
   // not "0x…" buried inside an ordinary token — randomly generated email aliases
   // (e.g. Firefox Relay masks) routinely contain such a substring.
@@ -58,54 +61,45 @@ const XSS_PATTERNS = [
 ];
 
 /**
- * Sanitise a single string value:
- * 1. Strip XSS patterns
- * 2. Escape XSS-relevant HTML entities
- * 3. Trim whitespace
+ * Credentials are never scanned. They are bcrypt-hashed or looked up by SHA-256
+ * hash and never interpolated anywhere, so scanning buys nothing — while a
+ * high-entropy password trips `;`, `--` or a hex run purely by chance, and the
+ * user gets "suspicious input" with no way to tell which field is at fault.
+ */
+const CREDENTIAL_FIELDS = new Set([
+  'password',
+  'confirmPassword',
+  'currentPassword',
+  'newPassword',
+  'token',
+]);
+
+/**
+ * Strips XSS patterns and trims; everything else is kept as typed.
+ *
+ * Nothing is HTML-escaped here. Escaping belongs where text becomes HTML: React
+ * does it on the site and `escapeHtml` does it in emails. Escaping on the way in
+ * as well stored "O'Neil" as "O&#x27;Neil" and showed it that way.
  */
 export function sanitizeString(input: string): string {
-  let sanitized = input;
+  return XSS_PATTERNS.reduce((text, pattern) => text.replace(pattern, ''), input).trim();
+}
 
-  // Strip XSS patterns
-  for (const pattern of XSS_PATTERNS) {
-    sanitized = sanitized.replace(pattern, '');
-  }
-
-  // Escape remaining HTML entities that could be dangerous
-  sanitized = sanitized
+/**
+ * Existing password hashes were made from this escaped form. Hashing or comparing
+ * anything else would lock out every account whose password contains one of
+ * these characters.
+ */
+function toHashedCredentialForm(input: string): string {
+  return sanitizeString(input)
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#x27;');
-
-  return sanitized.trim();
 }
 
-/**
- * Sanitise a string but preserve basic markdown formatting.
- * Used for rich-text fields like lesson content and quiz explanations.
- * Strips XSS but keeps markdown-safe characters.
- */
-export function sanitizeRichText(input: string): string {
-  let sanitized = input;
-
-  // Strip only dangerous XSS patterns (keep markdown-safe HTML like <em>, <strong>)
-  for (const pattern of XSS_PATTERNS) {
-    sanitized = sanitized.replace(pattern, '');
-  }
-
-  return sanitized.trim();
-}
-
-/**
- * Recursively sanitise all string values in a JSON-like object.
- * Handles nested objects and arrays.
- * Fields listed in `richTextFields` use the markdown-safe sanitizer.
- */
-export function sanitizeObject<T>(
-  obj: T,
-  richTextFields: string[] = ['content', 'explanation', 'message']
-): T {
+/** Sanitise every string in a JSON-like value, however deeply nested. */
+export function sanitizeObject<T>(obj: T): T {
   if (obj === null || obj === undefined) return obj;
 
   if (typeof obj === 'string') {
@@ -113,17 +107,14 @@ export function sanitizeObject<T>(
   }
 
   if (Array.isArray(obj)) {
-    return obj.map((item) => sanitizeObject(item, richTextFields)) as unknown as T;
+    return obj.map((item) => sanitizeObject(item)) as unknown as T;
   }
 
   if (typeof obj === 'object') {
     const sanitized: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
-      if (typeof value === 'string' && richTextFields.includes(key)) {
-        sanitized[key] = sanitizeRichText(value);
-      } else {
-        sanitized[key] = sanitizeObject(value, richTextFields);
-      }
+      const isCredential = typeof value === 'string' && CREDENTIAL_FIELDS.has(key);
+      sanitized[key] = isCredential ? toHashedCredentialForm(value) : sanitizeObject(value);
     }
     return sanitized as T;
   }
@@ -165,20 +156,6 @@ export function detectThreats(input: string): string[] {
 }
 
 /**
- * Credentials are never scanned. They are bcrypt-hashed or looked up by SHA-256
- * hash and never interpolated anywhere, so scanning buys nothing — while a
- * high-entropy password trips `;`, `--` or a hex run purely by chance, and the
- * user gets "suspicious input" with no way to tell which field is at fault.
- */
-const UNSCANNED_CREDENTIAL_FIELDS = new Set([
-  'password',
-  'confirmPassword',
-  'currentPassword',
-  'newPassword',
-  'token',
-]);
-
-/**
  * Fields whose Zod schema pins them to a closed format — an email address, a
  * parseable date, an enum member. A value that satisfies those checks has no
  * room left to carry a payload, so scanning it only produces false positives
@@ -193,7 +170,7 @@ const UNSCANNED_SCHEMA_FIELDS = new Set([
 ]);
 
 function isUnscannedField(key: string): boolean {
-  return UNSCANNED_CREDENTIAL_FIELDS.has(key) || UNSCANNED_SCHEMA_FIELDS.has(key);
+  return CREDENTIAL_FIELDS.has(key) || UNSCANNED_SCHEMA_FIELDS.has(key);
 }
 
 function visitScannableStrings(value: unknown, visit: (text: string) => void): void {

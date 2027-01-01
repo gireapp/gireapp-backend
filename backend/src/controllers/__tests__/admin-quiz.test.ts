@@ -2,11 +2,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Request, Response } from 'express';
 
 const { prismaMock, txMock, loggerMock } = vi.hoisted(() => {
-  const txMock = { question: { deleteMany: vi.fn() }, quiz: { update: vi.fn() } };
+  const txMock = {
+    question: { deleteMany: vi.fn(), createManyAndReturn: vi.fn() },
+    answerChoice: { createMany: vi.fn() },
+    quiz: { create: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
+  };
   return {
     txMock,
     prismaMock: {
-      quiz: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn() },
+      quiz: { findFirst: vi.fn(), findMany: vi.fn() },
       course: { findFirst: vi.fn() },
       $transaction: vi.fn(async (run: (tx: typeof txMock) => unknown) => run(txMock)),
     },
@@ -101,7 +105,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.course.findFirst.mockResolvedValue({ id: COURSE_ID });
   prismaMock.quiz.findFirst.mockResolvedValue(storedQuiz());
-  prismaMock.quiz.create.mockImplementation(async () => storedQuiz());
+  txMock.quiz.create.mockResolvedValue({ id: 'quiz-1' });
+  txMock.quiz.findUniqueOrThrow.mockImplementation(async () => storedQuiz());
+  // Returned in reverse, since the database does not promise insertion order.
+  txMock.question.createManyAndReturn.mockImplementation(
+    async ({ data }: { data: { order: number }[] }) =>
+      data.map(({ order }) => ({ id: `question-${order}`, order })).reverse()
+  );
   txMock.quiz.update.mockImplementation(async () => storedQuiz());
 });
 
@@ -159,27 +169,44 @@ describe('createQuiz', () => {
     expect((res.body as { errors: Record<string, string[]> }).errors).toEqual({
       'questions.1.choices': ['Mark exactly one correct answer for question 2'],
     });
-    expect(prismaMock.quiz.create).not.toHaveBeenCalled();
+    expect(txMock.quiz.create).not.toHaveBeenCalled();
   });
 
   it('stores question and answer order from array position, not client fields', async () => {
     await call(createQuiz, { body: saveBody({ questions: [question(), question({ text: 'Second question here?' })] }) });
 
-    const created = prismaMock.quiz.create.mock.calls[0]?.[0];
-    if (!created) throw new Error('quiz.create was not called');
-    expect(created.data.questions.create.map((q: { order: number }) => q.order)).toEqual([0, 1]);
+    const questions = txMock.question.createManyAndReturn.mock.calls[0]?.[0].data;
+    expect(questions.map((q: { order: number }) => q.order)).toEqual([0, 1]);
+    const choices = txMock.answerChoice.createMany.mock.calls[0]?.[0].data;
     expect(
-      created.data.questions.create[0].choices.create.map((c: { order: number }) => c.order)
+      choices
+        .filter((c: { questionId: string }) => c.questionId === 'question-0')
+        .map((c: { order: number }) => c.order)
     ).toEqual([0, 1]);
+  });
+
+  it('attaches each answer to its own question', async () => {
+    const second = question({
+      text: 'Second question here?',
+      choices: [
+        { text: 'Yes', isCorrect: false },
+        { text: 'No', isCorrect: true },
+      ],
+    });
+    await call(createQuiz, { body: saveBody({ questions: [question(), second] }) });
+
+    const choices = txMock.answerChoice.createMany.mock.calls[0]?.[0].data;
+    expect(choices.filter((c: { questionId: string }) => c.questionId === 'question-1')).toEqual([
+      { questionId: 'question-1', text: 'Yes', isCorrect: false, order: 0 },
+      { questionId: 'question-1', text: 'No', isCorrect: true, order: 1 },
+    ]);
   });
 
   it('keeps SQL and apostrophes in question text exactly as typed', async () => {
     const text = "What does SELECT * FROM users WHERE name = 'Ada' return?";
     await call(createQuiz, { body: saveBody({ questions: [question({ text })] }) });
 
-    const created = prismaMock.quiz.create.mock.calls[0]?.[0];
-    if (!created) throw new Error('quiz.create was not called');
-    expect(created.data.questions.create[0].text).toBe(text);
+    expect(txMock.question.createManyAndReturn.mock.calls[0]?.[0].data[0].text).toBe(text);
   });
 
   it('rejects a course outside the caller’s scope without creating anything', async () => {
@@ -188,7 +215,7 @@ describe('createQuiz', () => {
     const res = await call(createQuiz, { body: saveBody(), user: TUTOR });
 
     expect(res.statusCode).toBe(422);
-    expect(prismaMock.quiz.create).not.toHaveBeenCalled();
+    expect(txMock.quiz.create).not.toHaveBeenCalled();
   });
 
   it('limits a tutor to courses they authored', async () => {
@@ -242,7 +269,7 @@ describe('updateQuiz', () => {
     await call(updateQuiz, { params: { quizId: 'quiz-1' }, body: saveBody({ title: 'Renamed quiz' }) });
 
     expect(txMock.question.deleteMany).not.toHaveBeenCalled();
-    expect(txMock.quiz.update.mock.calls[0]?.[0].data).not.toHaveProperty('questions');
+    expect(txMock.question.createManyAndReturn).not.toHaveBeenCalled();
   });
 
   it('replaces the questions when they changed', async () => {
@@ -252,7 +279,9 @@ describe('updateQuiz', () => {
     });
 
     expect(txMock.question.deleteMany).toHaveBeenCalledWith({ where: { quizId: 'quiz-1' } });
-    expect(txMock.quiz.update.mock.calls[0]?.[0].data.questions.create).toHaveLength(1);
+    expect(txMock.question.createManyAndReturn.mock.calls[0]?.[0].data).toMatchObject([
+      { quizId: 'quiz-1', text: 'A completely new question?', order: 0 },
+    ]);
   });
 
   it('refuses to change the questions of a quiz learners have already sat', async () => {

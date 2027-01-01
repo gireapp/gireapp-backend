@@ -11,11 +11,12 @@ import {
 import { prisma } from '../services/prisma';
 import type { AuthenticatedRequest } from '../middlewares/auth.middleware';
 import { logger } from '../utils/logger';
-import { issueQuizTicket, verifyQuizTicket } from '../utils/quiz-ticket';
+import { fingerprintQuestions, issueQuizTicket, verifyQuizTicket } from '../utils/quiz-ticket';
 import { coursesOpenTo, type CourseViewer } from '../utils/course-access';
 import { badgeForScore, gradeAttempt, pointsForAttempt } from '../services/quiz-grading';
 
 const MS_PER_SECOND = 1000;
+const SECONDS_PER_MINUTE = 60;
 const UNIQUE_VIOLATION = 'P2002';
 
 /**
@@ -141,7 +142,10 @@ export const startQuiz = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const { ticket, expiresAt } = issueQuizTicket(quiz.id, userId, quiz.timeLimitMin);
+    const { ticket, expiresAt } = issueQuizTicket(
+      { quizId: quiz.id, userId, questionSet: fingerprintQuestions(quiz.questions) },
+      quiz.timeLimitMin
+    );
 
     // `isCorrect` and `explanation` are stripped here: a learner sees the
     // answers only once they have submitted.
@@ -267,7 +271,7 @@ export const submitQuiz = async (req: Request, res: Response): Promise<void> => 
 
     const quiz = await prisma.quiz.findFirst({
       where: { id: quizId, course: { deletedAt: null } },
-      select: { courseId: true, passingScore: true, questions: ORDERED_QUESTIONS },
+      select: { courseId: true, passingScore: true, timeLimitMin: true, questions: ORDERED_QUESTIONS },
     });
 
     if (!quiz) {
@@ -280,10 +284,21 @@ export const submitQuiz = async (req: Request, res: Response): Promise<void> => 
       return;
     }
 
+    // Nothing is recorded: every answer would be marked wrong against questions
+    // the learner never saw, and a saved attempt would lock the quiz's questions.
+    if (fingerprintQuestions(quiz.questions) !== check.ticket.questionSet) {
+      res.status(410).json({
+        error: 'This quiz was updated while you were taking it. Please start it again.',
+      });
+      return;
+    }
+
     const grade = gradeAttempt(quiz.questions, body.data.answers);
     const passed = grade.score >= quiz.passingScore;
-    const timeTakenSec = Math.round(
-      (Date.now() - check.ticket.startedAt.getTime()) / MS_PER_SECOND
+    // Capped, because answers resent after a dropped connection arrive late.
+    const timeTakenSec = Math.min(
+      Math.round((Date.now() - check.ticket.startedAt.getTime()) / MS_PER_SECOND),
+      quiz.timeLimitMin * SECONDS_PER_MINUTE
     );
 
     const recorded = await recordAttempt({

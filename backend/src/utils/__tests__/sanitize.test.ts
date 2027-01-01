@@ -138,8 +138,18 @@ describe('detectThreatsInBody — free text is still scanned', () => {
     ).toContain('sql_injection');
   });
 
-  it('keeps the semicolon rule active on free text', () => {
-    expect(detectThreatsInBody({ department: 'Law; Civil' })).toContain('sql_injection');
+  it.each([
+    'I tried twice; it still fails.',
+    'The quiz froze -- please help',
+    'See maths/physics /* both */ pages',
+    'It says x = 5 and 5 = 10, is that right?',
+    'Is the answer 4 or 2 = 2?',
+  ])('accepts the support message "%s"', (message) => {
+    expect(detectThreatsInBody({ message })).toEqual([]);
+  });
+
+  it.each(['EXEC xp_cmdshell', "'; EXEC sp_configure"])('flags the stored procedure in %s', (message) => {
+    expect(detectThreatsInBody({ message })).toContain('sql_injection');
   });
 
   it('leaves an ordinary registration body alone', () => {
@@ -228,9 +238,12 @@ describe('sanitizeString', () => {
     expect(sanitizeString('<script>alert(1)</script>hello')).toBe('hello');
   });
 
-  it('escapes angle brackets and quotes that remain', () => {
-    expect(sanitizeString('5 > 3')).toBe('5 &gt; 3');
-  });
+  it.each(["Tobi O'Neil", "N'Golo", '5 > 3', 'The "Ohm" question', 'Tom & Jerry'])(
+    'stores %s exactly as typed',
+    (text) => {
+      expect(sanitizeString(text)).toBe(text);
+    }
+  );
 
   it('leaves an ordinary name untouched apart from trimming', () => {
     expect(sanitizeString('  Jide Adewale  ')).toBe('Jide Adewale');
@@ -248,6 +261,17 @@ describe('sanitizeObject', () => {
     expect(result.nested.note).toContain('ok');
     expect(result.nested.note).not.toContain('<iframe');
   });
+
+  // Accounts already hold hashes of the escaped form, so changing it would lock
+  // out everyone whose password contains one of these characters.
+  it.each(['password', 'confirmPassword', 'currentPassword', 'newPassword'])(
+    'keeps the form of %s that existing password hashes were made from',
+    (field) => {
+      expect(sanitizeObject({ [field]: ` Pa'ss"<1> ` })).toEqual({
+        [field]: 'Pa&#x27;ss&quot;&lt;1&gt;',
+      });
+    }
+  );
 
   it('leaves non-string values alone', () => {
     const result = sanitizeObject({ points: 50, active: true, missing: null });

@@ -14,7 +14,9 @@ const ANONYMOUS_REQUESTS_PER_WINDOW = 100;
  * several API calls, and a per-account bucket is never shared with anyone.
  */
 const SIGNED_IN_REQUESTS_PER_WINDOW = 300;
-const AUTH_ATTEMPTS_PER_WINDOW = 10;
+const FAILED_CREDENTIALS_PER_WINDOW = 30;
+const ACCOUNT_EMAILS_PER_WINDOW = 60;
+const SUPPORT_REQUESTS_PER_WINDOW = 10;
 
 function sha256(value: string): Buffer {
   return createHash('sha256').update(value).digest();
@@ -93,14 +95,42 @@ export const globalLimiter = rateLimit({
 });
 
 /**
- * Keyed by IP even when signed in: it guards password guessing, and keying on
- * the account would hand an attacker a fresh budget per stolen session.
+ * For anything that checks a password or a one-time token. Only failures count,
+ * so a school whose learners share one IP is not locked out by signing in.
+ * Guessing at one account is stopped sooner by that account's own lockout.
+ *
+ * Keyed by IP even when signed in: keying on the account would hand an attacker
+ * a fresh budget per stolen session.
  */
-export const authLimiter = rateLimit({
+export const credentialLimiter = rateLimit({
   windowMs: WINDOW_MS,
-  limit: AUTH_ATTEMPTS_PER_WINDOW,
+  limit: FAILED_CREDENTIALS_PER_WINDOW,
+  skipSuccessfulRequests: true,
   keyGenerator: (req) => clientIpOf(req, CLIENT_IP_SECRET),
-  message: { error: 'Too many authentication attempts, please try again after 15 minutes' },
+  message: { error: 'Too many failed attempts. Please try again in 15 minutes.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+/**
+ * For signed-out requests that send an email. Successes count too, since each
+ * one costs a message, so the budget has to fit a whole class signing up.
+ */
+export const accountEmailLimiter = rateLimit({
+  windowMs: WINDOW_MS,
+  limit: ACCOUNT_EMAILS_PER_WINDOW,
+  keyGenerator: (req) => clientIpOf(req, CLIENT_IP_SECRET),
+  message: { error: 'Too many requests from this network. Please try again in 15 minutes.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+/** Mounted after `requireAuth`, so each learner has a budget of their own. */
+export const supportLimiter = rateLimit({
+  windowMs: WINDOW_MS,
+  limit: SUPPORT_REQUESTS_PER_WINDOW,
+  keyGenerator: (req) => rateLimitSubjectOf(req).key,
+  message: { error: 'You have sent several messages already. Please try again in 15 minutes.' },
   standardHeaders: true,
   legacyHeaders: false,
 });

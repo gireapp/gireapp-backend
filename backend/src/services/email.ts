@@ -57,6 +57,14 @@ function escapeHtml(input: string): string {
     .replace(/'/g, '&#x27;');
 }
 
+/** Control and invisible characters could start a new header or disguise the text. */
+function toSingleLine(input: string): string {
+  return input
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * The verified sender address, shown under a learner's name.
  *
@@ -66,10 +74,7 @@ function escapeHtml(input: string): string {
  */
 function fromOnBehalfOf(name: string): string {
   const address = /<([^>]+)>/.exec(FROM)?.[1] ?? FROM;
-  const safeName = name
-    .replace(/[\p{Cc}\p{Cf}"\\<>]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const safeName = toSingleLine(name.replace(/["\\<>]/g, ' '));
   return `"${safeName || 'Learner'} (via GIREAPP)" <${address}>`;
 }
 
@@ -232,7 +237,7 @@ export async function sendGuardianConsentEmail(
 
   return sendEmail({
     to,
-    subject: `Confirm ${escapeHtml(learnerName)}'s GIREAPP account`,
+    subject: `Confirm ${toSingleLine(learnerName)}'s GIREAPP account`,
     html: `
       <div style="font-family: 'Segoe UI', Tahoma, sans-serif; max-width: 600px; margin: 0 auto; padding: 40px 20px;">
         <div style="text-align: center; margin-bottom: 32px;">

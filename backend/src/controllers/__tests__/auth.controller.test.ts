@@ -24,6 +24,7 @@ import {
   changePassword,
   requestEmailChange,
   confirmEmailChange,
+  confirmGuardianConsent,
   updateAvatar,
   updateName,
   resetPassword,
@@ -65,6 +66,51 @@ beforeEach(() => {
   prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
 });
 
+describe('confirmGuardianConsent', () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const openLink = async (row: object | null) => {
+    prismaMock.user.findFirst.mockResolvedValue(row);
+    const res = buildRes();
+    await confirmGuardianConsent(buildReq({ token: 'raw-token' }, false), res);
+    return res;
+  };
+  const pendingUntil = (guardianConsentExpiry: Date) => ({
+    id: USER_ID,
+    name: 'Tobi',
+    guardianConsentStatus: 'pending',
+    guardianConsentExpiry,
+  });
+
+  it('confirms consent and keeps the token so the link can be recognised again', async () => {
+    const res = await openLink(pendingUntil(new Date(Date.now() + HOUR_MS)));
+
+    expect(res.statusCode).toBe(200);
+    const { data } = prismaMock.user.update.mock.calls[0][0];
+    expect(data.guardianConsentStatus).toBe('confirmed');
+    expect(data).not.toHaveProperty('guardianConsentToken');
+  });
+
+  it('reassures a guardian who opens the link again, even after it expired', async () => {
+    const res = await openLink({
+      ...pendingUntil(new Date(Date.now() - HOUR_MS)),
+      guardianConsentStatus: 'confirmed',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['expired', pendingUntil(new Date(Date.now() - HOUR_MS))],
+    ['unknown', null],
+  ])('refuses an %s link that was never confirmed', async (_label, row) => {
+    const res = await openLink(row);
+
+    expect(res.statusCode).toBe(400);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+});
+
 describe('changePassword', () => {
   const VALID = {
     currentPassword: 'OldPassw0rd',
@@ -83,6 +129,18 @@ describe('changePassword', () => {
 
     expect(res.statusCode).toBe(422);
     expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it('still accepts a password whose hash was made from its escaped form', async () => {
+    prismaMock.user.findFirst.mockResolvedValue({
+      id: USER_ID,
+      passwordHash: await hash('Tobi&#x27;s Passw0rd', 4),
+    });
+    const res = buildRes();
+
+    await changePassword(buildReq({ ...VALID, currentPassword: "Tobi's Passw0rd" }), res);
+
+    expect(res.statusCode).toBe(200);
   });
 
   it('retires every existing session by stamping passwordChangedAt', async () => {
@@ -422,6 +480,14 @@ describe('updateName', () => {
     expect(prismaMock.user.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { name: 'Afolabi Hassan' } })
     );
+  });
+
+  it('stores an apostrophe as typed', async () => {
+    const res = buildRes();
+
+    await updateName(buildReq({ name: "Tobi O'Neil" }), res);
+
+    expect(prismaMock.user.updateMany.mock.calls[0]?.[0].data).toEqual({ name: "Tobi O'Neil" });
   });
 
   it('refuses a name that is only padding', async () => {

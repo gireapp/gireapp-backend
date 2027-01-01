@@ -150,6 +150,11 @@ function storageClient(): S3Client {
     // error. R2 and B2 both support path-style; set S3_FORCE_PATH_STYLE=false
     // only if moving to AWS S3, which is deprecating it.
     forcePathStyle: process.env.S3_FORCE_PATH_STYLE !== 'false',
+    // The SDK's default adds a checksum to each signed upload link. The file is
+    // not known at signing time, so that checksum is of an empty body and
+    // storage that verifies it refuses the upload.
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
     credentials: {
       accessKeyId: process.env.S3_ACCESS_KEY_ID as string,
       secretAccessKey: process.env.S3_SECRET_ACCESS_KEY as string,

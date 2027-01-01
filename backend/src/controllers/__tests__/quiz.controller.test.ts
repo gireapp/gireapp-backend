@@ -25,7 +25,7 @@ vi.mock('../../services/prisma', () => ({ prisma: prismaMock }));
 vi.mock('../../utils/logger', () => ({ logger: loggerMock }));
 
 import { getQuizIntro, startQuiz, submitQuiz } from '../quiz.controller';
-import { issueQuizTicket } from '../../utils/quiz-ticket';
+import { fingerprintQuestions, issueQuizTicket } from '../../utils/quiz-ticket';
 
 const LEARNER = {
   userId: 'learner-1',
@@ -75,7 +75,10 @@ async function call(
 }
 
 function ticketFor(quizId = 'quiz-1', userId = LEARNER.userId) {
-  return issueQuizTicket(quizId, userId, 30).ticket;
+  return issueQuizTicket(
+    { quizId, userId, questionSet: fingerprintQuestions(QUESTIONS) },
+    30
+  ).ticket;
 }
 
 beforeEach(() => {
@@ -223,6 +226,33 @@ describe('submitQuiz', () => {
 
     expect(res.statusCode).toBe(400);
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('records nothing when the questions were edited after the learner started', async () => {
+    const ticket = ticketFor();
+    prismaMock.quiz.findFirst.mockResolvedValue({
+      courseId: 'course-1',
+      passingScore: 70,
+      timeLimitMin: 30,
+      questions: QUESTIONS.map((question) => ({ ...question, id: 'cmquestion000000000000002' })),
+    });
+
+    const res = await call(submitQuiz, { body: { ticket, answers: { [Q1]: RIGHT } } });
+
+    expect(res.statusCode).toBe(410);
+    expect(res.body).toMatchObject({ error: expect.stringContaining('updated') });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('never reports more time than the limit when answers arrive late', async () => {
+    vi.useFakeTimers({ now: new Date('2026-10-05T12:00:00Z') });
+    const ticket = ticketFor();
+    vi.setSystemTime(new Date('2026-10-05T12:32:00Z'));
+
+    const res = await call(submitQuiz, { body: { ticket, answers: { [Q1]: RIGHT } } });
+
+    vi.useRealTimers();
+    expect(res.body).toMatchObject({ data: { timeTakenSec: 30 * 60 } });
   });
 
   it('refuses a ticket issued for another quiz', async () => {
