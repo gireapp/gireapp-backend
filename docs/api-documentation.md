@@ -8,7 +8,7 @@ All API requests should be prefixed with `/api` and directed to the backend host
 ## Security & Authentication 🔒 (Mandatory for Frontend Devs)
 * **JWT Authorization (Cookies):** Authentication uses **HTTP-Only, Secure cookies**. The JWT is set automatically on login and passed automatically on subsequent requests. You MUST include `credentials: 'include'` in all your `fetch` or `axios` requests to protected endpoints.
 * **Fallback Authorization:** The API still accepts `Authorization: Bearer <token>` headers as a fallback, but cookies are the primary and most secure method.
-* **Rate Limiting:** Auth endpoints are strictly rate-limited (10 requests / 15 minutes) to prevent brute force attacks. All other APIs have a global limit (100 requests / 15 minutes).
+* **Rate Limiting:** Per 15 minutes: 30 failed sign-in or one-time-link attempts per IP, 60 sign-up, reset or resend requests per IP, and 10 support messages per account. Every API also has a global limit of 300 requests per signed-in account, or 100 per IP when signed out.
 * **Data Privacy:** User data (especially academic records and PII) is highly sensitive. The frontend must never cache sensitive data insecurely or expose tokens in URLs or local storage without encryption/secure boundaries.
 * **Input Validation:** All user inputs must be sanitised before transmission, though the backend implements strict threat detection (e.g., against XSS/SQLi) and Zod schema validation.
 

@@ -24,6 +24,7 @@ import {
   changePassword,
   requestEmailChange,
   confirmEmailChange,
+  confirmGuardianConsent,
   updateAvatar,
   updateName,
   resetPassword,
@@ -63,6 +64,51 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.user.update.mockResolvedValue({});
   prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
+});
+
+describe('confirmGuardianConsent', () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const openLink = async (row: object | null) => {
+    prismaMock.user.findFirst.mockResolvedValue(row);
+    const res = buildRes();
+    await confirmGuardianConsent(buildReq({ token: 'raw-token' }, false), res);
+    return res;
+  };
+  const pendingUntil = (guardianConsentExpiry: Date) => ({
+    id: USER_ID,
+    name: 'Tobi',
+    guardianConsentStatus: 'pending',
+    guardianConsentExpiry,
+  });
+
+  it('confirms consent and keeps the token so the link can be recognised again', async () => {
+    const res = await openLink(pendingUntil(new Date(Date.now() + HOUR_MS)));
+
+    expect(res.statusCode).toBe(200);
+    const { data } = prismaMock.user.update.mock.calls[0][0];
+    expect(data.guardianConsentStatus).toBe('confirmed');
+    expect(data).not.toHaveProperty('guardianConsentToken');
+  });
+
+  it('reassures a guardian who opens the link again, even after it expired', async () => {
+    const res = await openLink({
+      ...pendingUntil(new Date(Date.now() - HOUR_MS)),
+      guardianConsentStatus: 'confirmed',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['expired', pendingUntil(new Date(Date.now() - HOUR_MS))],
+    ['unknown', null],
+  ])('refuses an %s link that was never confirmed', async (_label, row) => {
+    const res = await openLink(row);
+
+    expect(res.statusCode).toBe(400);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
 });
 
 describe('changePassword', () => {

@@ -138,8 +138,18 @@ describe('detectThreatsInBody — free text is still scanned', () => {
     ).toContain('sql_injection');
   });
 
-  it('keeps the semicolon rule active on free text', () => {
-    expect(detectThreatsInBody({ department: 'Law; Civil' })).toContain('sql_injection');
+  it.each([
+    'I tried twice; it still fails.',
+    'The quiz froze -- please help',
+    'See maths/physics /* both */ pages',
+    'It says x = 5 and 5 = 10, is that right?',
+    'Is the answer 4 or 2 = 2?',
+  ])('accepts the support message "%s"', (message) => {
+    expect(detectThreatsInBody({ message })).toEqual([]);
+  });
+
+  it.each(['EXEC xp_cmdshell', "'; EXEC sp_configure"])('flags the stored procedure in %s', (message) => {
+    expect(detectThreatsInBody({ message })).toContain('sql_injection');
   });
 
   it('leaves an ordinary registration body alone', () => {

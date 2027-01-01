@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { JWT_ISSUER, JWT_SECRET } from '../config/env';
 
@@ -8,11 +9,11 @@ import { JWT_ISSUER, JWT_SECRET } from '../config/env';
 const TICKET_AUDIENCE = 'gireapp-quiz-attempt';
 
 /**
- * Slack after the time limit for the auto-submit's network round trip. Without
- * it, an answer sheet submitted on the final second could arrive just after
- * the deadline and be thrown away.
+ * Slack after the time limit for the automatic submit to arrive. Long enough to
+ * outlast a dropped mobile connection: the quiz screen locks the answers at zero
+ * and keeps resending them, so the slack is not extra time to answer.
  */
-export const SUBMIT_GRACE_SEC = 30;
+export const SUBMIT_GRACE_SEC = 5 * 60;
 
 const SECONDS_PER_MINUTE = 60;
 const MS_PER_SECOND = 1000;
@@ -22,12 +23,23 @@ export type QuizTicket = {
   userId: string;
   /** Server clock, in milliseconds — becomes the attempt's `startedAt`. */
   startedAt: Date;
+  /** Fingerprint of the questions handed out, from `fingerprintQuestions`. */
+  questionSet: string;
 };
 
 export type TicketCheck =
   | { status: 'valid'; ticket: QuizTicket }
   | { status: 'expired' }
   | { status: 'invalid' };
+
+/**
+ * Editing a quiz's questions gives them new ids, so equal fingerprints mean the
+ * learner is being graded on the questions they were shown.
+ */
+export function fingerprintQuestions(questions: { id: string }[]): string {
+  const ids = questions.map(({ id }) => id).sort();
+  return createHash('sha256').update(ids.join()).digest('base64url');
+}
 
 /**
  * Signs a start ticket. The start time lives inside the signature, so a client
@@ -38,13 +50,12 @@ export type TicketCheck =
  * unique key, and two Starts in the same second must not collide.
  */
 export function issueQuizTicket(
-  quizId: string,
-  userId: string,
+  { quizId, userId, questionSet }: Omit<QuizTicket, 'startedAt'>,
   timeLimitMin: number,
   now: Date = new Date()
 ): { ticket: string; expiresAt: Date } {
   const limitSec = timeLimitMin * SECONDS_PER_MINUTE;
-  const ticket = jwt.sign({ quizId, startedAtMs: now.getTime() }, JWT_SECRET, {
+  const ticket = jwt.sign({ quizId, questionSet, startedAtMs: now.getTime() }, JWT_SECRET, {
     subject: userId,
     issuer: JWT_ISSUER,
     audience: TICKET_AUDIENCE,
@@ -64,6 +75,7 @@ export function verifyQuizTicket(ticket: string): TicketCheck {
     if (
       typeof claims !== 'object' ||
       typeof claims.quizId !== 'string' ||
+      typeof claims.questionSet !== 'string' ||
       typeof claims.startedAtMs !== 'number' ||
       typeof claims.sub !== 'string'
     ) {
@@ -72,7 +84,12 @@ export function verifyQuizTicket(ticket: string): TicketCheck {
 
     return {
       status: 'valid',
-      ticket: { quizId: claims.quizId, userId: claims.sub, startedAt: new Date(claims.startedAtMs) },
+      ticket: {
+        quizId: claims.quizId,
+        userId: claims.sub,
+        startedAt: new Date(claims.startedAtMs),
+        questionSet: claims.questionSet,
+      },
     };
   } catch (error) {
     return { status: error instanceof jwt.TokenExpiredError ? 'expired' : 'invalid' };

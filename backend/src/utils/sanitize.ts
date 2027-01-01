@@ -29,8 +29,11 @@ const SQL_INJECTION_PATTERNS = [
   /\b(?:EXEC|EXECUTE)\s*\(/gi,
   /\bDECLARE\s+@/gi,
   /\bCAST\s*\(/gi,
-  /(--|;|\/\*|\*\/|xp_|sp_)/gi,
-  /(\b(OR|AND)\b\s+\d+\s*=\s*\d+)/gi,     // OR 1=1, AND 1=1
+  /\b(?:xp|sp)_\w+/gi,
+  // Bare `;`, `--` and `/*` are not listed, and a tautology needs the quote an
+  // injection uses to break out of a string: learners write "x = 5; and 5 = 10"
+  // to support, and were refused.
+  /['"`]\s*(?:OR|AND)\s+\d+\s*=\s*\d+/gi,
   // Word-bounded so it matches a standalone hex literal (`SELECT 0x414243`) and
   // not "0x…" buried inside an ordinary token — randomly generated email aliases
   // (e.g. Firefox Relay masks) routinely contain such a substring.
